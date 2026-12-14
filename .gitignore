@@ -7,3 +7,5 @@ xcuserdata/
 *.dmg
 *.glassmith.bak
 project.pbxproj.glassmith.bak
+
+build-signed/
