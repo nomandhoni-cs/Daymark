@@ -3,10 +3,12 @@ import SwiftUI
 
 /// Shared persistence for the app and the widget extension.
 ///
-/// Data lives in the App Group container so the widget reads exactly what
-/// the app wrote. If the App Group is unavailable (e.g. unsigned local
-/// build), we fall back to standard defaults: and both targets ship the
-/// same built-in seed data, so the widget still shows something useful.
+/// Primary store is the App Group container (signed builds). Direct DMG
+/// builds are signed without a provisioning profile, so they cannot use
+/// an App Group: those run unsandboxed and mirror every save to a plain
+/// JSON file in Application Support, which both processes can read.
+/// Writes always go to both places; reads prefer the App Group, then
+/// legacy locations from earlier builds, then the mirror file.
 enum CountdownStorage {
     static let appGroupID = "group.com.nomandhoni.daymark"
     static let itemsKey = "countdownItems.v1"
@@ -23,20 +25,116 @@ enum CountdownStorage {
     static func loadItems() -> [CountdownItem] {
         // Clean first run: nothing is saved until the user creates (or
         // explicitly loads) a countdown. No sample data is forced on anyone.
-        guard let data = defaults.data(forKey: itemsKey),
-              let decoded = try? JSONDecoder().decode([CountdownItem].self, from: data)
-        else { return [] }
-        return decoded
+        if let data = defaults.data(forKey: itemsKey),
+           let decoded = try? JSONDecoder().decode([CountdownItem].self, from: data) {
+            // Materialise the mirror file once, so unsandboxed builds and
+            // later widget processes have a durable shared copy even if
+            // the suite backing file is the only thing that existed.
+            if loadMirror() == nil {
+                writeMirror(items: decoded, pinnedID: defaults.string(forKey: pinnedIDKey))
+            }
+            return decoded
+        }
+        // One-time migration: builds signed before App Group support stored
+        // items in the app's own defaults (standard, or an isolated suite
+        // file inside the app container). Carry them over so the widget
+        // (which can only read the shared container) sees them too.
+        if appGroupAvailable {
+            if let legacy = UserDefaults.standard.data(forKey: itemsKey),
+               let decoded = try? JSONDecoder().decode([CountdownItem].self, from: legacy) {
+                defaults.set(legacy, forKey: itemsKey)
+                writeMirror(items: decoded, pinnedID: defaults.string(forKey: pinnedIDKey))
+                return decoded
+            }
+            if let legacySuite = legacySuiteDefaults(),
+               let legacy = legacySuite[itemsKey] as? Data,
+               let decoded = try? JSONDecoder().decode([CountdownItem].self, from: legacy) {
+                defaults.set(legacy, forKey: itemsKey)
+                if let pinned = legacySuite[pinnedIDKey] as? String {
+                    defaults.set(pinned, forKey: pinnedIDKey)
+                }
+                writeMirror(items: decoded, pinnedID: legacySuite[pinnedIDKey] as? String)
+                return decoded
+            }
+        }
+        // Unsandboxed DMG builds: the mirror file is the shared store.
+        if let mirror = loadMirror() {
+            return mirror.items
+        }
+        // Legacy isolated suite file inside the old app container
+        // (reachable when running unsandboxed under the real home dir).
+        if let legacySuite = legacySuiteDefaults(),
+           let legacy = legacySuite[itemsKey] as? Data,
+           let decoded = try? JSONDecoder().decode([CountdownItem].self, from: legacy) {
+            writeMirror(items: decoded, pinnedID: legacySuite[pinnedIDKey] as? String)
+            return decoded
+        }
+        return []
+    }
+
+    /// The suite file created inside the app container by unsigned builds.
+    /// Checks the current library location first, then the legacy app
+    /// container under the real home directory (unsandboxed runs).
+    private static func legacySuiteDefaults() -> [String: Any]? {
+        var candidatePaths: [String] = []
+        if let library = NSSearchPathForDirectoriesInDomains(.libraryDirectory, .userDomainMask, true).first {
+            candidatePaths.append("\(library)/Preferences/\(appGroupID).plist")
+        }
+        let bundleID = Bundle.main.bundleIdentifier ?? "com.nomandhoni.daymark"
+        candidatePaths.append("\(NSHomeDirectory())/Library/Containers/\(bundleID)/Data/Library/Preferences/\(appGroupID).plist")
+        for path in candidatePaths {
+            if let dict = NSDictionary(contentsOfFile: path) as? [String: Any], !dict.isEmpty {
+                return dict
+            }
+        }
+        return nil
+    }
+
+    // MARK: - Mirror file (shared Application Support store)
+
+    private struct MirrorState: Codable {
+        var items: [CountdownItem]
+        var pinnedID: String?
+    }
+
+    private static var mirrorURL: URL? {
+        guard let support = NSSearchPathForDirectoriesInDomains(.applicationSupportDirectory, .userDomainMask, true).first else { return nil }
+        return URL(fileURLWithPath: support)
+            .appendingPathComponent("Daymark", isDirectory: true)
+            .appendingPathComponent("countdowns.json")
+    }
+
+    private static func loadMirror() -> MirrorState? {
+        guard let url = mirrorURL,
+              let data = try? Data(contentsOf: url) else { return nil }
+        return try? JSONDecoder().decode(MirrorState.self, from: data)
+    }
+
+    private static func writeMirror(items: [CountdownItem], pinnedID: String?) {
+        guard let url = mirrorURL,
+              let data = try? JSONEncoder().encode(MirrorState(items: items, pinnedID: pinnedID)) else { return }
+        try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try? data.write(to: url, options: .atomic)
     }
 
     static func saveItems(_ items: [CountdownItem]) {
         guard let data = try? JSONEncoder().encode(items) else { return }
         defaults.set(data, forKey: itemsKey)
+        writeMirror(items: items, pinnedID: loadPinnedID()?.uuidString)
     }
 
     static func loadPinnedID() -> UUID? {
-        guard let raw = defaults.string(forKey: pinnedIDKey) else { return nil }
-        return UUID(uuidString: raw)
+        if let raw = defaults.string(forKey: pinnedIDKey), let id = UUID(uuidString: raw) {
+            return id
+        }
+        if let raw = loadMirror()?.pinnedID, let id = UUID(uuidString: raw) {
+            return id
+        }
+        if let legacy = legacySuiteDefaults(),
+           let raw = legacy[pinnedIDKey] as? String {
+            return UUID(uuidString: raw)
+        }
+        return nil
     }
 
     static func savePinnedID(_ id: UUID?) {
@@ -45,6 +143,16 @@ enum CountdownStorage {
         } else {
             defaults.removeObject(forKey: pinnedIDKey)
         }
+        writeMirror(items: loadItemsWithoutMirror(), pinnedID: id?.uuidString)
+    }
+
+    /// Current items without recursing into the mirror (used when writing it).
+    private static func loadItemsWithoutMirror() -> [CountdownItem] {
+        if let data = defaults.data(forKey: itemsKey),
+           let decoded = try? JSONDecoder().decode([CountdownItem].self, from: data) {
+            return decoded
+        }
+        return loadMirror()?.items ?? []
     }
 
     /// The countdown the widget/menu bar should feature: the pinned one

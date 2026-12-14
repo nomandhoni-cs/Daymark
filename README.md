@@ -71,7 +71,7 @@ Widget/   AppIntentTimelineProvider: per-widget configuration (countdown, colour
 project.yml  XcodeGen spec. Bundle id com.nomandhoni.daymark
 ```
 
-Edits save to the shared App Group container, then the app asks WidgetKit to reload timelines. Unconfigured widgets follow the pinned countdown, or the next upcoming one.
+Edits save to the shared App Group container, then the app asks WidgetKit to reload timelines. Unconfigured widgets follow the pinned countdown, or the next upcoming one. Signed builds use the App Group. Direct DMG builds are not provisioned for App Groups, so they run unsandboxed and mirror saves to `~/Library/Application Support/Daymark/countdowns.json`, which the widget reads as a fallback.
 
 ## Privacy
 

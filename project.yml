@@ -46,7 +46,7 @@ targets:
         ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AppAccent
         GENERATE_INFOPLIST_FILE: "NO"
         INFOPLIST_FILE: App/Info.plist
-        ENABLE_APP_SANDBOX: "YES"
+        ENABLE_APP_SANDBOX: "NO"
     dependencies:
       - target: DaymarkWidget
         embed: true
@@ -75,7 +75,7 @@ targets:
         MODULE_NAME: DaymarkWidget
         GENERATE_INFOPLIST_FILE: "NO"
         INFOPLIST_FILE: Widget/Info.plist
-        ENABLE_APP_SANDBOX: "YES"
+        ENABLE_APP_SANDBOX: "NO"
         SKIP_INSTALL: "YES"
 
 schemes:
