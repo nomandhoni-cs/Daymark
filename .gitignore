@@ -1,0 +1,9 @@
+.DS_Store
+build/
+dist-dmg/
+DerivedData/
+xcuserdata/
+*.xcuserstate
+*.dmg
+*.glassmith.bak
+project.pbxproj.glassmith.bak

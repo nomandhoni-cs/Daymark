@@ -1,0 +1,34 @@
+{
+  "groups": [
+    {
+      "layers": [
+        {
+          "image-name": "front.svg",
+          "name": "front"
+        },
+        {
+          "image-name": "amber.svg",
+          "name": "amber"
+        },
+        {
+          "image-name": "body.svg",
+          "name": "body"
+        }
+      ],
+      "name": "main",
+      "specular": true,
+      "lighting": "combined",
+      "shadow": {
+        "kind": "neutral",
+        "opacity": 1.0
+      }
+    }
+  ],
+  "color-space-for-untagged-svg-colors": "display-p3",
+  "fill": {
+    "solid": "display-p3:0.49804,0.56471,0.65882,1.0"
+  },
+  "supported-platforms": {
+    "squares": "shared"
+  }
+}
